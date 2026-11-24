@@ -71,12 +71,6 @@ class ImeSettingsFragment : CsPreferenceFragment() {
                     R.drawable.ic_menu_clipboard,
                     R.id.action_settingsFragment_to_clipboardSettingsFragment
                 )
-
-                addDestinationPreference(
-                    R.string.full_display_keyboard,
-                    R.drawable.ic_menu_keyboard_full,
-                    R.id.action_settingsFragment_to_fullDisplayKeyboardFragment
-                )
             }
             addCategory(R.string.advanced) {
                 isIconSpaceReserved = false

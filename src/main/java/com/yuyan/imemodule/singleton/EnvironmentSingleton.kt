@@ -82,7 +82,7 @@ class EnvironmentSingleton private constructor() {
         heightForCandidatesArea = (heightForcomposing * 2.9).toInt()
         composingTextSize = DevicesUtils.px2sp (heightForcomposing)
         candidateTextSize = DevicesUtils.px2sp (heightForCandidates)
-        heightForFullDisplayBar = (skbHeight * 0.25f).toInt()
+        heightForFullDisplayBar = 0
         heightForKeyboardMove = (heightForCandidatesArea * 0.2f).toInt()
 
         val keyboardFontSizeRatio = prefs.keyboardFontSize.getValue()/100f
@@ -116,8 +116,7 @@ class EnvironmentSingleton private constructor() {
 
     val skbAreaHeight:Int
         get() = instance.inputAreaHeight + if(!instance.keyboardModeFloat) {
-            AppPrefs.getInstance().internal.keyboardBottomPadding.getValue() + instance.systemNavbarWindowsBottom +
-            if(AppPrefs.getInstance().internal.fullDisplayKeyboardEnable.getValue()) instance.heightForFullDisplayBar else 0
+            AppPrefs.getInstance().internal.keyboardBottomPadding.getValue() + instance.systemNavbarWindowsBottom
         } else instance.heightForKeyboardMove
 
     val leftMarginWidth:Int

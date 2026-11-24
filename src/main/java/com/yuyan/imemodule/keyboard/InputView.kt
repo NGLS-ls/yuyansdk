@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -56,7 +57,6 @@ import com.yuyan.imemodule.utils.DevicesUtils
 import com.yuyan.imemodule.utils.InputMethodUtil
 import com.yuyan.imemodule.utils.KeyboardLoaderUtil
 import com.yuyan.imemodule.view.CandidatesBar
-import com.yuyan.imemodule.view.FullDisplayKeyboardBar
 import com.yuyan.imemodule.view.PhraseEditorPanel
 import com.yuyan.imemodule.view.popup.PopupComponent
 import com.yuyan.imemodule.view.preference.ManagedPreference
@@ -89,7 +89,6 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     private var mInputKeyboardContainer: RelativeLayout
     private lateinit var mRightPaddingKey: ManagedPreference.PInt
     private lateinit var mBottomPaddingKey: ManagedPreference.PInt
-    private var mFullDisplayKeyboardBar: FullDisplayKeyboardBar? = null
     var hasSelection = false
     var hasSelectionAll = false
     // 记录删除内容
@@ -168,14 +167,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
             mLlKeyboardBottomHolder.addView(mIvKeyboardMove)
             mIvKeyboardMove.setOnTouchListener { _, event -> onMoveKeyboardEvent(event) }
         } else {
-            val fullDisplayEnable = appPrefs.internal.fullDisplayKeyboardEnable.getValue()
-            if (fullDisplayEnable && !env.isLandscape) {
-                mFullDisplayKeyboardBar = FullDisplayKeyboardBar(context, this)
-                mLlKeyboardBottomHolder.addView(mFullDisplayKeyboardBar)
-                mLlKeyboardBottomHolder.minimumHeight = env.heightForFullDisplayBar + env.systemNavbarWindowsBottom
-            } else {
-                mLlKeyboardBottomHolder.minimumHeight = env.systemNavbarWindowsBottom
-            }
+            mLlKeyboardBottomHolder.minimumHeight = env.systemNavbarWindowsBottom
             bottomPadding = 0
             rightPadding = 0
             mBottomPaddingKey = appPrefs.internal.keyboardBottomPadding
@@ -249,7 +241,6 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
             (mOnehandHoderLayout[0] as ImageButton).drawable?.setTint(keyTextColor)
             (mOnehandHoderLayout[1] as ImageButton).drawable?.setTint(keyTextColor)
         }
-        mFullDisplayKeyboardBar?.updateTheme(keyTextColor)
         phraseEditor.updateTheme(activeTheme)
     }
 
@@ -308,6 +299,9 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
             sKey.label.takeIf(String::isNotEmpty)?.let {
                 if (SymbolPreset.containsKey(it)) commitPairSymbol(it) else commitText(it)
             }
+        } else if (keyCode == KeyEvent.KEYCODE_AT) {
+            if (!DictDecoder.isAssociate && !DictDecoder.isCandidatesEmpty) chooseAndUpdate()
+            commitText("@")
         } else if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 && sKey.keyLabel.isNotEmpty()) {
             commitText(sKey.keyLabel)
         } else {
@@ -353,6 +347,10 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         var result = true
         when {
             keyCode == KeyEvent.KEYCODE_DEL -> deleteTextBeforeCursor()
+            keyCode == KeyEvent.KEYCODE_AT || keyChar == '@'.code -> {
+                textBeforeCursors.clear()
+                commitText("@")
+            }
             keyCode in (KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) -> {
                 textBeforeCursors.clear()
                 commitText(label)
@@ -466,6 +464,12 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
                 }
                 true
             }
+            keyCode == KeyEvent.KEYCODE_AT || keyChar == '@'.code -> {
+                if (!DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate) chooseAndUpdate()
+                textBeforeCursors.clear()
+                commitText("@")
+                true
+            }
             (Character.isLetterOrDigit(keyChar) && keyCode != KeyEvent.KEYCODE_0) || keyCode == KeyEvent.KEYCODE_APOSTROPHE || keyCode == KeyEvent.KEYCODE_SEMICOLON -> {
                 textBeforeCursors.clear()
                 InputDispatcher.inputKeyCode(event)
@@ -494,6 +498,11 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
 
     fun chooseAndUpdate(candId: Int = mSkbCandidatesBarView.getActiveCandNo()) {
         val candidate = DictDecoder.getCandidate(candId)
+        if (candidate?.comment == EMAIL_SUFFIX_CANDIDATE_MARK) {
+            textTarget.commit(candidate.text)
+            resetToIdleState()
+            return
+        }
         if (candidate?.comment == SYMBOL_CANDIDATE_MARK) {
             commitDecInfoText(candidate.text)
             if (!DictDecoder.isAssociate) resetToIdleState()
@@ -514,7 +523,8 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         }
         // 候选已结束就立即查联想，不必等选区回报的防抖
         if (DictDecoder.isCandidatesEmpty && chinesePrediction && InputModeSwitcher.isChinese && !textTarget.isLocalEditor) {
-            service.requestTextBeforeCursor(10) { runAssociation(it) }
+            val token = associationToken
+            service.requestTextBeforeCursor(10) { if (token == associationToken) runAssociation(it) }
         }
     }
 
@@ -534,6 +544,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         DictDecoder.reset()
         InputDispatcher.reset()
         lastAssociationText = null // 候选已清，记录的联想文本随之失效
+        emailSuffixProtectedUntil = 0L
         (KeyboardManager.instance.currentContainer as? T9TextContainer)?.updateSymbolListView()
     }
 
@@ -619,10 +630,12 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     fun clearDeletedTextHistory() = textBeforeCursors.clear()
 
     private fun deleteTextBeforeCursor() {
+        if (isShowingEmailSuffixCandidates()) resetCandidateWindow()
         textTarget.deleteBackward { deleted -> if (deleted.isNotEmpty()) textBeforeCursors.push(deleted) }
     }
 
     private fun sendKeyEvent(keyCode: Int) {
+        if (isShowingEmailSuffixCandidates()) resetCandidateWindow()
         textTarget.sendKey(keyCode, shiftSelection = hasSelection)
         if (keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT && hasSelectionAll) {
             hasSelectionAll = false
@@ -635,9 +648,15 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
 
     private fun commitText(text: String) {
         textTarget.commit(text)
+        if (text.endsWith("@")) {
+            showEmailSuffixCandidates()
+        } else if (isShowingEmailSuffixCandidates()) {
+            resetCandidateWindow()
+        }
     }
 
     private fun commitPairSymbol(text: String) {
+        if (isShowingEmailSuffixCandidates()) resetCandidateWindow()
         if (appPrefs.input.symbolPairInput.getValue()) {
             textTarget.commit(text + SymbolPreset[text]!!)
             postDelayed(300) { textTarget.sendKey(KeyEvent.KEYCODE_DPAD_LEFT) }
@@ -680,12 +699,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             val env = EnvironmentSingleton.instance
             env.systemNavbarWindowsBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            val fullDisplayEnable = appPrefs.internal.fullDisplayKeyboardEnable.getValue()
-            mLlKeyboardBottomHolder.minimumHeight = when {
-                env.keyboardModeFloat -> 0
-                fullDisplayEnable -> env.heightForFullDisplayBar + env.systemNavbarWindowsBottom
-                else -> env.systemNavbarWindowsBottom
-            }
+            mLlKeyboardBottomHolder.minimumHeight = if (env.keyboardModeFloat) 0 else env.systemNavbarWindowsBottom
             insets
         }
     }
@@ -729,7 +743,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
 
     override fun getKeyboardRect(): IntArray {
         val location = intArrayOf(0, 0).also { phraseEditor.visibleView ?: mSkbRoot.getLocationInWindow(it) }
-        val height = EnvironmentSingleton.instance.systemNavbarWindowsBottom + EnvironmentSingleton.instance.heightForFullDisplayBar + EnvironmentSingleton.instance.skbHeight + EnvironmentSingleton.instance.heightForCandidatesArea
+        val height = EnvironmentSingleton.instance.systemNavbarWindowsBottom + EnvironmentSingleton.instance.skbHeight + EnvironmentSingleton.instance.heightForCandidatesArea
         return intArrayOf(location[0], location[1], EnvironmentSingleton.instance.inputAreaWidth, height)
     }
 
@@ -742,12 +756,29 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     private var pendingAssociationText: String? = null // 排队待查的光标前文本，滑动光标时被覆盖；非空时候选栏得等结果
     private var lastAssociationText: String? = null    // 最近一次已查联想的文本，迟到的选区回报命中时不再重复查
     private val associationTask = Runnable { runAssociation() }
+    private var associationToken = 0
+    private var emailSuffixProtectedUntil = 0L
     private var expressionToken = 0 // 公式扩窗的请求序号，产生新选区后旧回调作废
+
+    private fun isShowingEmailSuffixCandidates(): Boolean =
+        DictDecoder.isAssociate && DictDecoder.getCandidate(0)?.comment == EMAIL_SUFFIX_CANDIDATE_MARK
+
+    private fun showEmailSuffixCandidates(fromSelection: Boolean = false) {
+        cancelAssociation()
+        emailSuffixProtectedUntil = if (fromSelection) 0L else SystemClock.uptimeMillis() + EMAIL_SUFFIX_SELECTION_GRACE_MS
+        DictDecoder.cacheCandidates(EMAIL_SUFFIX_CANDIDATES, true)
+    }
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesEnd: Int) {
         selStart = newSelStart
         selEnd = newSelEnd
         expressionToken++
+        if (isShowingEmailSuffixCandidates() && newSelStart == newSelEnd &&
+            SystemClock.uptimeMillis() <= emailSuffixProtectedUntil
+        ) {
+            oldCandidatesEnd = candidatesEnd
+            return
+        }
         if (InputModeSwitcher.isEnglish ) {
             if (oldCandidatesEnd == candidatesEnd) {
                 textTarget.finishComposing()
@@ -762,8 +793,11 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
                 cancelAssociation()
                 requestExpressionCandidates(RimeEngine.EXPRESSION_INITIAL_WINDOW)
             }
-            chinesePrediction && InputModeSwitcher.isChinese -> service.requestTextBeforeCursor(10) { textBeforeCursor ->
-                scheduleAssociation(textBeforeCursor)
+            chinesePrediction && InputModeSwitcher.isChinese -> {
+                val token = associationToken
+                service.requestTextBeforeCursor(10) { textBeforeCursor ->
+                    if (token == associationToken) scheduleAssociation(textBeforeCursor)
+                }
             }
             else -> {
                 cancelAssociation()
@@ -781,6 +815,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     }
 
     private fun cancelAssociation() {
+        associationToken++
         pendingAssociationText = null
         lastAssociationText = null
         removeCallbacks(associationTask)
@@ -790,6 +825,11 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         pendingAssociationText = null
         removeCallbacks(associationTask)
         textBeforeCursor ?: return
+        if (textBeforeCursor.endsWith("@")) {
+            showEmailSuffixCandidates(fromSelection = true)
+            lastAssociationText = textBeforeCursor
+            return
+        }
         if (!chinesePrediction || !InputModeSwitcher.isChinese) {
             updateCandidateBar()
             return
@@ -823,5 +863,26 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     private companion object {
         const val ASSOCIATION_PREDICT_DELAY = 100L // 选区停止变化多久后才查联想词
         const val SYMBOL_CANDIDATE_MARK = "symbol"
+        const val EMAIL_SUFFIX_CANDIDATE_MARK = "email_suffix"
+        const val EMAIL_SUFFIX_SELECTION_GRACE_MS = 300L
+        val EMAIL_SUFFIX_CANDIDATES = arrayOf(
+            "163.com",
+            "qq.com",
+            "gmail.com",
+            "126.com",
+            "outlook.com",
+            "hotmail.com",
+            "icloud.com",
+            "foxmail.com",
+            "sina.com",
+            "aliyun.com",
+            "yeah.net",
+            "139.com",
+            "189.cn",
+            "sohu.com",
+            "live.com",
+            "yahoo.com",
+            "proton.me"
+        ).map { CandidateListItem(EMAIL_SUFFIX_CANDIDATE_MARK, it) }.toTypedArray()
     }
 }
