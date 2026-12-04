@@ -16,6 +16,8 @@ import com.yuyan.imemodule.prefs.behavior.FullDisplayCenterMode
 import com.yuyan.imemodule.prefs.behavior.FullDisplayKeyMode
 import com.yuyan.imemodule.prefs.behavior.HalfWidthSymbolsMode
 import com.yuyan.imemodule.prefs.behavior.KeyboardOneHandedMod
+import com.yuyan.imemodule.prefs.behavior.TranslateCommitMode
+import com.yuyan.imemodule.prefs.behavior.TranslateTargetLang
 import com.yuyan.imemodule.utils.DevicesUtils
 
 
@@ -116,6 +118,60 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val symbolPairInput = switch(
             R.string.symbol_pair_input, "symbol_pair_input_enable", true
         )
+
+        val titleTranslate = category(R.string.translate_setting)
+        val translateEnable = switch(
+            R.string.translate_enable, "translate_enable", true
+        )
+        val translateTargetLang = list(
+            R.string.translate_target_lang,
+            "translate_target_lang",
+            TranslateTargetLang.EN,
+            TranslateTargetLang,
+            listOf(
+                TranslateTargetLang.EN,
+                TranslateTargetLang.JA,
+                TranslateTargetLang.KO,
+                TranslateTargetLang.ZH_TW,
+                TranslateTargetLang.FR,
+                TranslateTargetLang.DE,
+                TranslateTargetLang.ES,
+                TranslateTargetLang.RU,
+            ),
+            listOf(
+                R.string.translate_lang_en,
+                R.string.translate_lang_ja,
+                R.string.translate_lang_ko,
+                R.string.translate_lang_zh_tw,
+                R.string.translate_lang_fr,
+                R.string.translate_lang_de,
+                R.string.translate_lang_es,
+                R.string.translate_lang_ru,
+            )
+        ) {
+            translateEnable.getValue()
+        }
+        val translateCommitMode = list(
+            R.string.translate_commit_mode,
+            "translate_commit_mode",
+            TranslateCommitMode.CommitOnly,
+            TranslateCommitMode,
+            listOf(
+                TranslateCommitMode.CommitOnly,
+                TranslateCommitMode.CommitAndSend,
+            ),
+            listOf(
+                R.string.translate_commit_only,
+                R.string.translate_commit_and_send,
+            )
+        ) {
+            translateEnable.getValue()
+        }
+        val translateAutoClose = switch(
+            R.string.translate_auto_close, "translate_auto_close", true
+        ) {
+            translateEnable.getValue()
+        }
     }
 
     inner class KeyboardSetting : ManagedPreferenceCategory(R.string.setting_ime_keyboard, sharedPreferences) {

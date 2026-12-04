@@ -27,6 +27,7 @@ import kotlin.math.min
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withSave
 import com.yuyan.imemodule.prefs.behavior.SkbStyleMode
+import com.yuyan.imemodule.prefs.behavior.TranslateCommitMode
 import com.yuyan.imemodule.service.InputDispatcher
 
 /**
@@ -80,7 +81,12 @@ open class TextKeyboard(context: Context?) : BaseKeyboardView(context){
      */
     fun updateStates() {
         var softKey = mSoftKeyboard?.getKeyByCode(KeyEvent.KEYCODE_ENTER) as? SoftKeyToggle
-        softKey?.enableToggleState(if (InputModeSwitcher.isPhrasesEditing) EditorInfo.IME_ACTION_DONE else InputModeSwitcher.mToggleStates.imeAction)
+        val enterAction = when {
+            InputModeSwitcher.isPhrasesEditing -> EditorInfo.IME_ACTION_DONE
+            InputModeSwitcher.isTranslating -> if (AppPrefs.getInstance().input.translateCommitMode.getValue() == TranslateCommitMode.CommitAndSend) EditorInfo.IME_ACTION_SEND else EditorInfo.IME_ACTION_DONE
+            else -> InputModeSwitcher.mToggleStates.imeAction
+        }
+        softKey?.enableToggleState(enterAction)
         softKey = mSoftKeyboard?.getKeyByCode(KeyEvent.KEYCODE_SHIFT_LEFT) as? SoftKeyToggle
         val isEnglishCell = AppPrefs.getInstance().input.abcSearchEnglishCell.getValue()
         softKey?.enableToggleState(InputModeSwitcher.mToggleStates.modifiers + if(isEnglishCell) 3 else 0)

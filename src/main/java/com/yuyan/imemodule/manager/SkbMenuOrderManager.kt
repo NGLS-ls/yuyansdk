@@ -5,6 +5,7 @@ import com.yuyan.imemodule.database.DataBaseKT
 import com.yuyan.imemodule.database.dao.SkbFunDao
 import com.yuyan.imemodule.database.entry.SkbFun
 import com.yuyan.imemodule.entity.SkbFunItem
+import com.yuyan.imemodule.prefs.AppPrefs
 import com.yuyan.imemodule.prefs.behavior.SkbMenuMode
 import com.yuyan.imemodule.utils.thread.ThreadPoolUtils
 
@@ -19,7 +20,13 @@ object SkbMenuOrderManager {
     @Volatile
     private var barMenuCache: MutableList<SkbFunItem>? = null
 
-    fun barMenus(): MutableList<SkbFunItem> = barMenuCache ?: loadBarMenus().also { barMenuCache = it }
+    private fun rawBarMenus(): MutableList<SkbFunItem> = barMenuCache ?: loadBarMenus().also { barMenuCache = it }
+
+    fun barMenus(): MutableList<SkbFunItem> {
+        val raw = rawBarMenus()
+        if (AppPrefs.getInstance().input.translateEnable.getValue()) return raw
+        return raw.filterTo(mutableListOf()) { it.skbMenuMode != SkbMenuMode.Translate }
+    }
 
     private fun loadBarMenus(): MutableList<SkbFunItem> {
         val items = mutableListOf<SkbFunItem>()
@@ -33,11 +40,11 @@ object SkbMenuOrderManager {
         barMenuCache = null
     }
 
-    fun isInBarMenu(skbMenuMode: SkbMenuMode): Boolean = barMenus().any { it.skbMenuMode == skbMenuMode }
+    fun isInBarMenu(skbMenuMode: SkbMenuMode): Boolean = rawBarMenus().any { it.skbMenuMode == skbMenuMode }
 
     fun addBarMenu(skbMenuMode: SkbMenuMode): Boolean {
         val item = menuSkbFunsPreset[skbMenuMode] ?: return false
-        val menus = barMenus()
+        val menus = rawBarMenus()
         if (menus.any { it.skbMenuMode == skbMenuMode }) return false
         menus.add(item)
         writeBarOrder(menus.map { it.skbMenuMode })
@@ -45,7 +52,7 @@ object SkbMenuOrderManager {
     }
 
     fun removeBarMenu(skbMenuMode: SkbMenuMode): Boolean {
-        val menus = barMenus()
+        val menus = rawBarMenus()
         if (!menus.removeAll { it.skbMenuMode == skbMenuMode }) return false
         val order = menus.map { it.skbMenuMode }
         write { dao ->

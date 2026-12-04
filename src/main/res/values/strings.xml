@@ -225,4 +225,32 @@
     <string name="keyboard_style_mod_samsung">三星</string>
 
     <string name="show_virtual_keyboard_with_external">物理键盘显示软键盘（插拔键盘生效）</string>
+
+    <string name="menu_translate">翻译</string>
+    <string name="translate_setting">快捷翻译</string>
+    <string name="translate_enable">启用快捷翻译入口</string>
+    <string name="translate_target_lang">默认目标语言</string>
+    <string name="translate_commit_mode">译文上屏方式</string>
+    <string name="translate_commit_only">仅上屏（允许手动修改）</string>
+    <string name="translate_commit_and_send">上屏并自动发送</string>
+    <string name="translate_auto_close">上屏后自动收起翻译栏</string>
+    <string name="translate_source_zh">中文</string>
+    <string name="translate_input_hint">输入中文实时翻译…</string>
+    <string name="translate_preview_placeholder">译文将在此实时预览</string>
+    <string name="translate_status_loading">翻译中…</string>
+    <string name="translate_status_done">已翻译</string>
+    <string name="translate_status_failed">翻译失败，点击重试</string>
+    <string name="translate_action_commit">上屏</string>
+    <string name="translate_action_send">译并发送</string>
+    <string name="translate_action_clear">清空</string>
+    <string name="translate_copied">已复制译文</string>
+    <string name="translate_password_blocked">密码输入框不支持翻译</string>
+    <string name="translate_lang_en">英语</string>
+    <string name="translate_lang_ja">日语</string>
+    <string name="translate_lang_ko">韩语</string>
+    <string name="translate_lang_zh_tw">繁体中文</string>
+    <string name="translate_lang_fr">法语</string>
+    <string name="translate_lang_de">德语</string>
+    <string name="translate_lang_es">西班牙语</string>
+    <string name="translate_lang_ru">俄语</string>
 </resources>

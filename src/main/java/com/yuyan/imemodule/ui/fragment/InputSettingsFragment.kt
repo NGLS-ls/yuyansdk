@@ -2,6 +2,7 @@ package com.yuyan.imemodule.ui.fragment
 
 import com.yuyan.imemodule.application.CustomConstant
 import com.yuyan.imemodule.manager.InputModeSwitcher
+import com.yuyan.imemodule.manager.SkbMenuOrderManager
 import com.yuyan.imemodule.prefs.AppPrefs
 import com.yuyan.imemodule.prefs.behavior.DoublePinyinSchemaMode
 import com.yuyan.imemodule.service.InputDispatcher
@@ -14,9 +15,13 @@ class InputSettingsFragment: ManagedPreferenceFragment(AppPrefs.getInstance().in
     private val cnEnInput = AppPrefs.getInstance().input.cnEnInput
     private val emojiInput = AppPrefs.getInstance().input.emojiInput
     private val doublePYSchemaMode = AppPrefs.getInstance().input.doublePYSchemaMode
+    private val translateEnable = AppPrefs.getInstance().input.translateEnable
 
     private val switchKeyListener = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
         InputDispatcher.nativeUpdateImeOption()
+    }
+    private val translateEnableListener = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
+        SkbMenuOrderManager.invalidate()
     }
     private val schemaModeListener = ManagedPreference.OnChangeListener<DoublePinyinSchemaMode> { _, doublePYSchemaMode ->
         InputModeSwitcher.switchModeForSetting(Pair(InputModeSwitcher.MASK_SKB_LAYOUT_QWERTY_PINYIN, CustomConstant.SCHEMA_ZH_DOUBLE_FLYPY + doublePYSchemaMode))
@@ -28,6 +33,7 @@ class InputSettingsFragment: ManagedPreferenceFragment(AppPrefs.getInstance().in
         cnEnInput.registerOnChangeListener(switchKeyListener)
         emojiInput.registerOnChangeListener(switchKeyListener)
         doublePYSchemaMode.registerOnChangeListener(schemaModeListener)
+        translateEnable.registerOnChangeListener(translateEnableListener)
     }
 
     override fun onStop() {
@@ -36,5 +42,6 @@ class InputSettingsFragment: ManagedPreferenceFragment(AppPrefs.getInstance().in
         cnEnInput.unregisterOnChangeListener(switchKeyListener)
         emojiInput.unregisterOnChangeListener(switchKeyListener)
         doublePYSchemaMode.unregisterOnChangeListener(schemaModeListener)
+        translateEnable.unregisterOnChangeListener(translateEnableListener)
     }
 }

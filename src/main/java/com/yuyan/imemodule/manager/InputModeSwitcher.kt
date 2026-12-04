@@ -200,6 +200,9 @@ object InputModeSwitcher {
     @JvmField
     var isPhrasesEditing = false
 
+    @JvmField
+    var isTranslating = false
+
     class ToggleStates {
         @JvmField
         var modifiers = MASK_CASE_LOWER

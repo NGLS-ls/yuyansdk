@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.SystemClock
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -19,6 +20,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
+import android.widget.Toast
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.scale
 import androidx.core.view.ViewCompat
@@ -32,6 +34,7 @@ import com.yuyan.imemodule.callback.CandidateViewListener
 import com.yuyan.imemodule.callback.IKeyboardView
 import com.yuyan.imemodule.callback.IResponseKeyEvent
 import com.yuyan.imemodule.data.emojicon.EmojiconData.SymbolPreset
+import com.yuyan.imemodule.data.emojicon.YuyanEmojiCompat
 import com.yuyan.imemodule.data.theme.ThemeManager
 import com.yuyan.imemodule.database.DataBaseKT
 import com.yuyan.imemodule.entity.StringQueue
@@ -44,6 +47,7 @@ import com.yuyan.imemodule.keyboard.container.T9TextContainer
 import com.yuyan.imemodule.keyboard.target.ImeConnectionTarget
 import com.yuyan.imemodule.keyboard.target.PhraseEditTarget
 import com.yuyan.imemodule.keyboard.target.TextTarget
+import com.yuyan.imemodule.keyboard.target.TranslateEditTarget
 import com.yuyan.imemodule.manager.InputModeSwitcher
 import com.yuyan.imemodule.prefs.AppPrefs.Companion.getInstance
 import com.yuyan.imemodule.prefs.behavior.KeyboardOneHandedMod
@@ -58,6 +62,7 @@ import com.yuyan.imemodule.utils.InputMethodUtil
 import com.yuyan.imemodule.utils.KeyboardLoaderUtil
 import com.yuyan.imemodule.view.CandidatesBar
 import com.yuyan.imemodule.view.PhraseEditorPanel
+import com.yuyan.imemodule.view.TranslatePanel
 import com.yuyan.imemodule.view.popup.PopupComponent
 import com.yuyan.imemodule.view.preference.ManagedPreference
 import com.yuyan.inputmethod.PhraseStore
@@ -79,6 +84,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     private val imeTarget: TextTarget = ImeConnectionTarget(service)
     private var textTarget: TextTarget = imeTarget
     private val phraseEditor: PhraseEditorPanel
+    private val translatePanel: TranslatePanel
     private val mChoiceNotifier = ChoiceNotifier()
     var mSkbRoot: RelativeLayout
     var mSkbCandidatesBarView: CandidatesBar
@@ -98,6 +104,12 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         initNavbarBackground(service)
         mSkbRoot = LayoutInflater.from(context).inflate(R.layout.sdk_skb_container, this, false) as RelativeLayout
         phraseEditor = PhraseEditorPanel(this, mSkbRoot)
+        translatePanel = TranslatePanel(
+            container = this,
+            anchor = mSkbRoot,
+            onCommitTranslation = { text, sendAfter -> onCommitTranslation(text, sendAfter) },
+            onClose = { exitTranslateMode() }
+        )
         addView(mSkbRoot)
         mSkbCandidatesBarView = mSkbRoot.findViewById(R.id.candidates_bar)
         mHoderLayoutLeft = mSkbRoot.findViewById(R.id.ll_skb_holder_layout_left)
@@ -123,6 +135,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     @SuppressLint("ClickableViewAccessibility")
     fun initView(context: Context) {
         phraseEditor.syncVisibility()
+        translatePanel.syncVisibility()
         mSkbCandidatesBarView.initialize(mChoiceNotifier)
         val env = EnvironmentSingleton.instance
         val keyboardSetting = appPrefs.keyboardSetting
@@ -242,6 +255,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
             (mOnehandHoderLayout[1] as ImageButton).drawable?.setTint(keyTextColor)
         }
         phraseEditor.updateTheme(activeTheme)
+        translatePanel.updateTheme(activeTheme)
     }
 
     private fun onClick(view: View) {
@@ -584,16 +598,19 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     }
 
     fun onSettingsMenuClick(skbMenuMode: SkbMenuMode, extra: PhraseStore.Entry? = null) {
-        if (skbMenuMode == SkbMenuMode.AddPhrases) {
-            enterPhrasesEditor(extra)
-        } else {
-            onSettingsMenuClick(this, skbMenuMode)
-            mSkbCandidatesBarView.setBarMenuEditMode(skbMenuMode == SkbMenuMode.Custom)
+        when (skbMenuMode) {
+            SkbMenuMode.AddPhrases -> enterPhrasesEditor(extra)
+            SkbMenuMode.Translate -> if (translatePanel.isShowing) exitTranslateMode() else enterTranslateMode()
+            else -> {
+                onSettingsMenuClick(this, skbMenuMode)
+                mSkbCandidatesBarView.setBarMenuEditMode(skbMenuMode == SkbMenuMode.Custom)
+            }
         }
         mSkbCandidatesBarView.initMenuView()
     }
 
     private fun enterPhrasesEditor(entry: PhraseStore.Entry?) {
+        if (translatePanel.isShowing) exitTranslateMode()
         InputModeSwitcher.isPhrasesEditing = true
         resetToIdleState()
         KeyboardManager.instance.switchKeyboard(InputModeSwitcher.skbImeLayout)
@@ -611,6 +628,51 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         textTarget = imeTarget
         initView(context)
         if (returnToPhrases) onSettingsMenuClick(SkbMenuMode.Phrases)
+    }
+
+    private fun isPasswordInput(editorInfo: EditorInfo?): Boolean {
+        val inputType = editorInfo?.inputType ?: return false
+        if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+    }
+
+    private fun enterTranslateMode() {
+        if (!appPrefs.input.translateEnable.getValue()) return
+        if (isPasswordInput(YuyanEmojiCompat.mEditorInfo)) {
+            Toast.makeText(context, R.string.translate_password_blocked, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (phraseEditor.isShowing) exitPhrasesEditor(returnToPhrases = false)
+        InputModeSwitcher.isTranslating = true
+        resetToIdleState()
+        KeyboardManager.instance.switchKeyboard(InputModeSwitcher.skbImeLayout)
+        val view = translatePanel.show()
+        PopupComponent.get().root.bringToFront()
+        textTarget = TranslateEditTarget(view)
+        initView(context)
+        view.requestEditorFocus()
+    }
+
+    private fun exitTranslateMode() {
+        if (!translatePanel.isShowing) return
+        translatePanel.hide()
+        InputModeSwitcher.isTranslating = false
+        textTarget = imeTarget
+        initView(context)
+    }
+
+    private fun onCommitTranslation(translatedText: String, sendAfterCommit: Boolean) {
+        imeTarget.commit(translatedText)
+        if (sendAfterCommit) {
+            service.sendEnterKeyEvent()
+        }
+        translatePanel.visibleView?.clearAll()
+        if (appPrefs.input.translateAutoClose.getValue()) {
+            exitTranslateMode()
+        }
     }
 
     fun selectPrefix(position: Int) {
@@ -734,6 +796,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         cancelAssociation()
         expressionToken++
         exitPhrasesEditor(returnToPhrases = false)
+        exitTranslateMode()
         KeyboardManager.instance.switchKeyboard()
         mSkbCandidatesBarView.setBarMenuEditMode(false)
         resetToIdleState()
@@ -742,8 +805,10 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     override fun updatePosition(anchor: FloatArray) {}
 
     override fun getKeyboardRect(): IntArray {
-        val location = intArrayOf(0, 0).also { phraseEditor.visibleView ?: mSkbRoot.getLocationInWindow(it) }
-        val height = EnvironmentSingleton.instance.systemNavbarWindowsBottom + EnvironmentSingleton.instance.skbHeight + EnvironmentSingleton.instance.heightForCandidatesArea
+        val topView: View = translatePanel.visibleView ?: phraseEditor.visibleView ?: mSkbRoot
+        val location = intArrayOf(0, 0).also { topView.getLocationInWindow(it) }
+        val extraHeight = if (topView !== mSkbRoot) topView.height else 0
+        val height = EnvironmentSingleton.instance.systemNavbarWindowsBottom + EnvironmentSingleton.instance.skbHeight + EnvironmentSingleton.instance.heightForCandidatesArea + extraHeight
         return intArrayOf(location[0], location[1], EnvironmentSingleton.instance.inputAreaWidth, height)
     }
 
