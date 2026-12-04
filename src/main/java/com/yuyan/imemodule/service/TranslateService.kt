@@ -1,5 +1,6 @@
 package com.yuyan.imemodule.service
 
+import com.yuyan.imemodule.prefs.AppPrefs
 import com.yuyan.imemodule.prefs.behavior.TranslateTargetLang
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +27,6 @@ object TranslateService {
     private const val EDGE_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
 
-    private const val BAIDU_APP_ID = "20261204002728076"
-    private const val BAIDU_SECRET_KEY = "2gmMZhXnz5Q4NK0ARVM5"
-
     private const val CONNECT_TIMEOUT_MS = 4000
     private const val EDGE_READ_TIMEOUT_MS = 4000
     private const val BAIDU_READ_TIMEOUT_MS = 6000
@@ -51,11 +49,12 @@ object TranslateService {
         return withContext(Dispatchers.IO) {
             val edgeResult = runCatching { translateWithEdge(trimmed, target) }
             edgeResult.onFailure { if (it is CancellationException) throw it }
-            val resultText = edgeResult.getOrElse {
+            val resultText = edgeResult.getOrElse { edgeErr ->
                 val baiduResult = runCatching { translateWithBaidu(trimmed, target) }
-                baiduResult.onFailure { err ->
-                    if (err is CancellationException) throw err
-                    return@withContext Result.failure(err)
+                baiduResult.onFailure { baiduErr ->
+                    if (baiduErr is CancellationException) throw baiduErr
+                    val finalErr = if (baiduErr is CredentialsNotConfiguredException) edgeErr else baiduErr
+                    return@withContext Result.failure(finalErr)
                 }
                 baiduResult.getOrThrow()
             }
@@ -98,13 +97,19 @@ object TranslateService {
     }
 
     private fun translateWithBaidu(text: String, target: TranslateTargetLang): String {
+        val inputPrefs = AppPrefs.getInstance().input
+        val appId = inputPrefs.translateBaiduAppId.getValue().trim()
+        val secretKey = inputPrefs.translateBaiduSecretKey.getValue().trim()
+        if (appId.isEmpty() || secretKey.isEmpty()) {
+            throw CredentialsNotConfiguredException()
+        }
         val salt = "${System.currentTimeMillis()}${(1000..9999).random()}"
-        val sign = md5Hex("$BAIDU_APP_ID$text$salt$BAIDU_SECRET_KEY")
+        val sign = md5Hex("$appId$text$salt$secretKey")
         val form = buildString {
             append("q=").append(URLEncoder.encode(text, "UTF-8"))
             append("&from=auto")
             append("&to=").append(URLEncoder.encode(target.baiduCode, "UTF-8"))
-            append("&appid=").append(BAIDU_APP_ID)
+            append("&appid=").append(URLEncoder.encode(appId, "UTF-8"))
             append("&salt=").append(salt)
             append("&sign=").append(sign)
         }
@@ -153,4 +158,6 @@ object TranslateService {
             }
         }
     }
+
+    private class CredentialsNotConfiguredException : IOException("Baidu translate credentials not configured")
 }

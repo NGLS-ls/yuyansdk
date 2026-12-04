@@ -253,4 +253,7 @@
     <string name="translate_lang_de">德语</string>
     <string name="translate_lang_es">西班牙语</string>
     <string name="translate_lang_ru">俄语</string>
+    <string name="translate_baidu_app_id">百度翻译兜底 APP ID（可选）</string>
+    <string name="translate_baidu_secret_key">百度翻译兜底密钥（可选）</string>
+    <string name="translate_baidu_not_configured">未配置（仅使用微软 Edge 翻译）</string>
 </resources>

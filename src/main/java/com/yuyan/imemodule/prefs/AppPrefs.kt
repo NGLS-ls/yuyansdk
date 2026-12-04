@@ -172,6 +172,23 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         ) {
             translateEnable.getValue()
         }
+        val translateBaiduAppId = editText(
+            R.string.translate_baidu_app_id,
+            "translate_baidu_app_id",
+            "",
+            emptySummary = R.string.translate_baidu_not_configured
+        ) {
+            translateEnable.getValue()
+        }
+        val translateBaiduSecretKey = editText(
+            R.string.translate_baidu_secret_key,
+            "translate_baidu_secret_key",
+            "",
+            emptySummary = R.string.translate_baidu_not_configured,
+            masked = true
+        ) {
+            translateEnable.getValue()
+        }
     }
 
     inner class KeyboardSetting : ManagedPreferenceCategory(R.string.setting_ime_keyboard, sharedPreferences) {

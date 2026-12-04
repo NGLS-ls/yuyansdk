@@ -77,6 +77,38 @@ abstract class ManagedPreferenceUi<T : Preference>(
         }
     }
 
+    class EditTextString(
+        @StringRes
+        val title: Int,
+        key: String,
+        val defaultValue: String = "",
+        @StringRes
+        val emptySummary: Int? = null,
+        val masked: Boolean = false,
+        enableUiOn: (() -> Boolean)? = null
+    ) : ManagedPreferenceUi<EditTextPreference>(key, enableUiOn) {
+        override fun createUi(context: Context) = EditTextPreference(context).apply {
+            key = this@EditTextString.key
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            setDefaultValue(this@EditTextString.defaultValue)
+            setTitle(this@EditTextString.title)
+            setDialogTitle(this@EditTextString.title)
+            setOnBindEditTextListener { editText ->
+                editText.isSingleLine = true
+                editText.setSelection(editText.text?.length ?: 0)
+            }
+            summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
+                val raw = pref.text?.trim().orEmpty()
+                when {
+                    raw.isEmpty() -> emptySummary?.let(context::getString).orEmpty()
+                    masked -> if (raw.length > 4) "••••${raw.takeLast(4)}" else "••••"
+                    else -> raw
+                }
+            }
+        }
+    }
+
     class EditTextInt(
         @StringRes
         val title: Int,
