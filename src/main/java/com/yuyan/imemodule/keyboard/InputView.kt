@@ -276,8 +276,8 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
 
     override fun responseLongKeyEvent(result: Pair<PopupMenuMode, String>) {
         val (mode, value) = result
-        if (mode != PopupMenuMode.None && !DictDecoder.isAssociate && !DictDecoder.isCandidatesEmpty) {
-            if (InputModeSwitcher.isChinese || InputModeSwitcher.isEnglish) chooseAndUpdate()
+        if (mode != PopupMenuMode.None) {
+            commitComposingBeforeInterrupt()
         }
 
         when (mode) {
@@ -309,12 +309,12 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         val keyCode = sKey.code
         if(sKey.isUserDefKey)processUserDefKey(keyCode, sKey.keyLabel)
         else if(sKey.isUniStrKey){
-            if (!DictDecoder.isAssociate && !DictDecoder.isCandidatesEmpty) chooseAndUpdate()
+            commitComposingBeforeInterrupt()
             sKey.label.takeIf(String::isNotEmpty)?.let {
                 if (SymbolPreset.containsKey(it)) commitPairSymbol(it) else commitText(it)
             }
         } else if (keyCode == KeyEvent.KEYCODE_AT) {
-            if (!DictDecoder.isAssociate && !DictDecoder.isCandidatesEmpty) chooseAndUpdate()
+            commitComposingBeforeInterrupt()
             commitText("@")
         } else if (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 && sKey.keyLabel.isNotEmpty()) {
             commitText(sKey.keyLabel)
@@ -399,20 +399,47 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
                 if (DictDecoder.isCandidatesEmpty || DictDecoder.isAssociate) {
                     sendKeyEvent(keyCode)
                     resetToIdleState()
+                } else if (InputModeSwitcher.isEnglish && !mSkbCandidatesBarView.isActiveCand()) {
+                    commitEnglishComposing(appendSpace = keyCode == KeyEvent.KEYCODE_SPACE)
+                } else {
+                    chooseAndUpdate()
                 }
-                else chooseAndUpdate()
             }
             KeyEvent.KEYCODE_CLEAR -> resetToIdleState()
             KeyEvent.KEYCODE_ENTER -> {
-                if (DictDecoder.isCandidatesEmpty || DictDecoder.isAssociate) sendKeyEvent(keyCode)
-                else commitDecInfoText(DictDecoder.composingStrForCommit)
-                resetToIdleState()
+                if (DictDecoder.isCandidatesEmpty || DictDecoder.isAssociate) {
+                    sendKeyEvent(keyCode)
+                    resetToIdleState()
+                } else if (InputModeSwitcher.isEnglish) {
+                    commitEnglishComposing(appendSpace = false)
+                    if (!textTarget.isLocalEditor) sendKeyEvent(keyCode)
+                } else {
+                    commitDecInfoText(DictDecoder.composingStrForCommit)
+                    resetToIdleState()
+                }
             }
             KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> {
                 if(InputModeSwitcher.isChinese && !InputDispatcher.isFinish) processInput(KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_APOSTROPHE, 0, 0, 0, 0, KeyEvent.FLAG_SOFT_KEYBOARD))
                 else InputModeSwitcher.processShiftKey(keyCode)
             }
         }
+    }
+
+    private fun commitEnglishComposing(appendSpace: Boolean = false) {
+        val raw = DictDecoder.composingStrForCommit
+        if (raw.isNotEmpty()) {
+            textTarget.commit(if (appendSpace) "$raw " else raw)
+            if (!textTarget.isLocalEditor) textTarget.finishComposing()
+        } else if (appendSpace) {
+            sendKeyEvent(KeyEvent.KEYCODE_SPACE)
+        }
+        resetToIdleState()
+    }
+
+    private fun commitComposingBeforeInterrupt() {
+        if (DictDecoder.isAssociate || DictDecoder.isCandidatesEmpty) return
+        if (InputModeSwitcher.isEnglish) commitEnglishComposing(appendSpace = false)
+        else if (InputModeSwitcher.isChinese) chooseAndUpdate()
     }
 
 
@@ -422,9 +449,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
                 resetToIdleState()
                 return
             }
-            !DictDecoder.isAssociate && !DictDecoder.isCandidatesEmpty -> {
-                if (InputModeSwitcher.isChinese || InputModeSwitcher.isEnglish) chooseAndUpdate()
-            }
+            else -> commitComposingBeforeInterrupt()
         }
 
         when (keyCode) {
@@ -479,25 +504,26 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
                 true
             }
             keyCode == KeyEvent.KEYCODE_AT || keyChar == '@'.code -> {
-                if (!DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate) chooseAndUpdate()
+                commitComposingBeforeInterrupt()
                 textBeforeCursors.clear()
                 commitText("@")
                 true
             }
             (Character.isLetterOrDigit(keyChar) && keyCode != KeyEvent.KEYCODE_0) || keyCode == KeyEvent.KEYCODE_APOSTROPHE || keyCode == KeyEvent.KEYCODE_SEMICOLON -> {
+                cancelAssociation()
                 textBeforeCursors.clear()
                 InputDispatcher.inputKeyCode(event)
                 updateCandidate()
                 true
             }
             keyCode != 0 -> {
-                if (!DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate) chooseAndUpdate()
+                commitComposingBeforeInterrupt()
                 sendKeyEvent(keyCode)
                 resetToIdleState()
                 true
             }
             label.isNotEmpty() -> {
-                if (!DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate) chooseAndUpdate()
+                commitComposingBeforeInterrupt()
                 if (SymbolPreset.containsKey(label)) commitPairSymbol(label) else commitText(label)
                 true
             }
@@ -678,6 +704,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
     fun selectPrefix(position: Int) {
         DevicesUtils.tryPlayKeyDown()
         DevicesUtils.tryVibrate(this)
+        cancelAssociation()
         InputDispatcher.selectPrefix(position)
         updateCandidate()
     }
@@ -844,8 +871,11 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
             oldCandidatesEnd = candidatesEnd
             return
         }
-        if (InputModeSwitcher.isEnglish ) {
-            if (oldCandidatesEnd == candidatesEnd) {
+        if (InputModeSwitcher.isEnglish) {
+            val selectionChanged = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+            val composingDropped = oldCandidatesEnd >= 0 && candidatesEnd < 0
+            val cursorLeftComposing = candidatesEnd >= 0 && selectionChanged && oldCandidatesEnd == candidatesEnd
+            if ((composingDropped || cursorLeftComposing) && !DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate) {
                 textTarget.finishComposing()
                 resetToIdleState()
             }
@@ -890,6 +920,7 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
         pendingAssociationText = null
         removeCallbacks(associationTask)
         textBeforeCursor ?: return
+        if (!InputDispatcher.isFinish || (!DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate)) return
         if (textBeforeCursor.endsWith("@")) {
             showEmailSuffixCandidates(fromSelection = true)
             lastAssociationText = textBeforeCursor

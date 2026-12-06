@@ -18,7 +18,9 @@ object RimeEngine {
     private var pinyins: Array<String> = emptyArray() // 候选词界面的候选拼音列表
     var showCandidates: List<CandidateListItem> = emptyList() // 所有待展示的候选词
     var showComposition: String = "" // 候选词上方展示的拼音
+    var rawComposition: String = "" // 英文等模式的原始键入串
     var preCommitText: String = "" // 待提交的文字
+    private var englishRimeIndices: IntArray = IntArray(0) // 展示列表索引 -> Rime 原始索引映射
     const val MASK_CASE_LOWER = 0
     private var charCase = 0x0000
 
@@ -35,6 +37,8 @@ object RimeEngine {
 
     fun selectSchema(mod: String): Boolean {
         charCase = MASK_CASE_LOWER
+        rawComposition = ""
+        englishRimeIndices = IntArray(0)
         Rime.startup(Launcher.instance.context, false)
         return Rime.selectSchema(mod)
     }
@@ -64,6 +68,24 @@ object RimeEngine {
     }
 
     fun selectCandidate(index: Int): String? {
+        if (isEnglishSchema) {
+            val rimeIndex = englishRimeIndices.getOrNull(index) ?: -1
+            val candidateText = showCandidates.getOrNull(index)?.text
+            if (rimeIndex >= 0) {
+                Rime.selectCandidate(rimeIndex)
+                return updateCandidatesOrCommitText()
+            }
+            val commit = candidateText ?: rawComposition
+            Rime.clearComposition()
+            showCandidates = emptyList()
+            pinyins = emptyArray()
+            showComposition = ""
+            rawComposition = ""
+            englishRimeIndices = IntArray(0)
+            if (charCase == KeyEvent.META_SHIFT_ON) charCase = MASK_CASE_LOWER
+            preCommitText = commit
+            return preCommitText
+        }
         Rime.selectCandidate(index)
         return updateCandidatesOrCommitText()
     }
@@ -85,6 +107,8 @@ object RimeEngine {
 
     fun predictAssociationWords(text: String) {
         pinyins = emptyArray()
+        rawComposition = ""
+        englishRimeIndices = IntArray(0)
         if (text.isNotEmpty()) {
             showCandidates = Rime.getAssociateList(text)
                 .filterNotNull()
@@ -104,6 +128,8 @@ object RimeEngine {
         showCandidates = emptyList()
         pinyins = emptyArray()
         showComposition = ""
+        rawComposition = ""
+        englishRimeIndices = IntArray(0)
         preCommitText = ""
         Rime.clearComposition()
         if(charCase == KeyEvent.META_SHIFT_ON) charCase = MASK_CASE_LOWER
@@ -116,17 +142,53 @@ object RimeEngine {
         if (rimeCommit != null) {
             preCommitText = toCandidateCase(rimeCommit.commitText, isEnglishSchema)
             showComposition = ""
+            rawComposition = ""
+            englishRimeIndices = IntArray(0)
             showCandidates = emptyList()
             return preCommitText
         }
         val candidates = Rime.getRimeContext()?.candidates?.asList() ?: emptyList()
-        showCandidates = candidates
         val rimeSchema = Rime.getCurrentRimeSchema()
-        val composition = toCompositionCase(getCurrentComposition(candidates))
         val englishSchema = rimeSchema == CustomConstant.SCHEMA_EN
-        for (item in showCandidates) item.text = toCandidateCase(item.text, englishSchema)
+        for (item in candidates) item.text = toCandidateCase(item.text, englishSchema)
+        if (englishSchema) {
+            val raw = toCompositionCase(Rime.compositionText)
+            rawComposition = raw
+            showComposition = ""
+            if (raw.isNotEmpty()) {
+                val mergedCandidates = ArrayList<CandidateListItem>(candidates.size + 1)
+                val indices = ArrayList<Int>(candidates.size + 1)
+                val exactIdx = candidates.indexOfFirst { it.text == raw }
+                if (exactIdx >= 0) {
+                    mergedCandidates.add(candidates[exactIdx])
+                    indices.add(exactIdx)
+                    for (i in candidates.indices) {
+                        if (i != exactIdx) {
+                            mergedCandidates.add(candidates[i])
+                            indices.add(i)
+                        }
+                    }
+                } else {
+                    mergedCandidates.add(CandidateListItem("", raw))
+                    indices.add(-1)
+                    for (i in candidates.indices) {
+                        mergedCandidates.add(candidates[i])
+                        indices.add(i)
+                    }
+                }
+                showCandidates = mergedCandidates
+                englishRimeIndices = indices.toIntArray()
+            } else {
+                showCandidates = candidates
+                englishRimeIndices = IntArray(0)
+            }
+        } else {
+            rawComposition = ""
+            englishRimeIndices = IntArray(0)
+            showCandidates = candidates
+            showComposition = toCompositionCase(getCurrentComposition(candidates))
+        }
         pinyins = Rime.pinyins()
-        showComposition = composition
         preCommitText = ""
         return null
     }

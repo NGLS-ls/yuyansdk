@@ -470,7 +470,7 @@ class HandwritingKeyboard(context: Context?) : TextKeyboard(context) {
     }
 
     private fun onKeyPressHandwriting(x: Int, y: Int): SoftKey? {
-        return mSoftKeyboard!!.mapToKey(x, y)
+        return mSoftKeyboard?.mapToKey(x, y, allowNearest = false)
     }
 
     private fun convertDpToPx(dp: Float): Int {

@@ -1,5 +1,6 @@
 package com.yuyan.imemodule.entity.keyboard
 
+import com.yuyan.imemodule.manager.InputModeSwitcher
 import com.yuyan.imemodule.singleton.EnvironmentSingleton
 /**
  * Class used to represent a soft keyboard definition, including the height, the
@@ -14,16 +15,42 @@ class SoftKeyboard(var mKeyRows: List<List<SoftKey>>) {
     // 按键上下间隔距离
     val keyYMargin = EnvironmentSingleton.instance.keyYMargin
     /**
-     * 根据坐标查找按键，如果坐标在某个按键区域内，就返回这个按键，如果坐标不在所有的按键区域内，返回离它最近的按键。
-     * 可以在判断坐标在某个按键区域内的时候，并且加上判断离它最近的按键，这样就只需要一次遍历就行了。
+     * 根据坐标查找按键，如果坐标在某个按键区域内，就返回这个按键；
+     * 当 [allowNearest] 为 true 且坐标落在边距/舍入缝隙时，返回距离最近的按键。
      */
-    fun mapToKey(x: Int, y: Int): SoftKey? {
+    fun mapToKey(x: Int, y: Int, allowNearest: Boolean = true): SoftKey? {
         for (element in mKeyRows) {
             for (sKey in element) {
                 if (sKey.mLeft <= x && sKey.mTop <= y && sKey.mRight > x && sKey.mBottom > y) return sKey
             }
         }
-        return null
+        if (!allowNearest) return null
+        val maxSnapPx = maxOf(keyXMargin, keyYMargin) * 4 + 32
+        val maxSnapDistSq = maxSnapPx.toLong() * maxSnapPx
+        var nearestKey: SoftKey? = null
+        var minDistSq = Long.MAX_VALUE
+        for (element in mKeyRows) {
+            for (sKey in element) {
+                if (sKey.code == InputModeSwitcher.USER_KEYCODE_LEFT_SYMBOL) continue
+                if (sKey.mRight <= sKey.mLeft || sKey.mBottom <= sKey.mTop) continue
+                val dx = when {
+                    x < sKey.mLeft -> sKey.mLeft - x
+                    x >= sKey.mRight -> x - (sKey.mRight - 1)
+                    else -> 0
+                }.toLong()
+                val dy = when {
+                    y < sKey.mTop -> sKey.mTop - y
+                    y >= sKey.mBottom -> y - (sKey.mBottom - 1)
+                    else -> 0
+                }.toLong()
+                val distSq = dx * dx + dy * dy
+                if (distSq <= maxSnapDistSq && distSq < minDistSq) {
+                    minDistSq = distSq
+                    nearestKey = sKey
+                }
+            }
+        }
+        return nearestKey
     }
 
     /**

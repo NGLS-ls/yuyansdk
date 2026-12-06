@@ -22,8 +22,6 @@ import com.yuyan.imemodule.singleton.EnvironmentSingleton
 import com.yuyan.imemodule.utils.DevicesUtils
 import com.yuyan.imemodule.view.popup.PopupComponent
 import com.yuyan.imemodule.view.popup.PopupComponent.Companion.get
-import java.util.LinkedList
-import java.util.Queue
 import kotlin.math.abs
 
 /**
@@ -71,117 +69,114 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
 
     open fun onBufferDraw() {}
     private fun openPopupIfRequired() {
-        if(mCurrentKey != null) {
+        if (mCurrentKey != null) {
             val softKey = mCurrentKey!!
             val keyboardSymbol = ThemeManager.prefs.keyboardSymbol.getValue()
-            if (softKey.getkeyLabel().isNotBlank() && softKey.code != InputModeSwitcher.USER_KEYCODE_COMMA_EMOJI ) {
+            if (softKey.getkeyLabel().isNotBlank() && softKey.code != InputModeSwitcher.USER_KEYCODE_COMMA_EMOJI) {
                 val keyLabel = if (InputModeSwitcher.isLower) softKey.keyLabel.lowercase() else softKey.keyLabel
                 val designPreset = setOf("，", "。", ",", ".")
-                val smallLabel = if(designPreset.any { it == keyLabel } || !keyboardSymbol) "" else softKey.getmKeyLabelSmall()
+                val smallLabel = if (designPreset.any { it == keyLabel } || !keyboardSymbol) "" else softKey.getmKeyLabelSmall()
                 val bounds = Rect(softKey.mLeft, softKey.mTop, softKey.mRight, softKey.mBottom)
                 if (popupComponent.showKeyboard(keyLabel, smallLabel, bounds)) {
                     gestureMode = GestureMode.PopupSymbol
+                    mLongPressKey = true
                 }
-                mLongPressKey = true
             } else if (softKey.code == InputModeSwitcher.USER_KEYCODE_LANG ||
                 softKey.code == InputModeSwitcher.USER_KEYCODE_COMMA_EMOJI ||
-                    softKey.code == KeyEvent.KEYCODE_SHIFT_LEFT ||
+                softKey.code == KeyEvent.KEYCODE_SHIFT_LEFT ||
                 softKey.code == InputModeSwitcher.USER_KEYCODE_CURSOR_DIRECTION ||
-                softKey.code == KeyEvent.KEYCODE_DEL || softKey.code == KeyEvent.KEYCODE_ENTER){
+                softKey.code == KeyEvent.KEYCODE_DEL || softKey.code == KeyEvent.KEYCODE_ENTER
+            ) {
                 val bounds = Rect(softKey.mLeft, softKey.mTop, softKey.mRight, softKey.mBottom)
                 popupComponent.showKeyboardMenu(softKey, bounds, totalDistanceY)
                 mLongPressKey = true
                 gestureMode = GestureMode.PopupMenu
-            } else {
-                mLongPressKey = true
-                mAbortKey = true
-                dismissPreview()
-                gestureMode = GestureMode.Aborted
             }
         }
     }
 
-    private var motionEventQueue: Queue<MotionEvent> = LinkedList()
+    private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
+
+    private fun startKeyPress(pointerId: Int, x: Float, y: Float) {
+        activePointerId = pointerId
+        val key = getKeyIndices(x.toInt(), y.toInt())
+        mCurrentKey = key
+        mAbortKey = false
+        mLongPressKey = false
+        downX = x
+        downY = y
+        lastStepX = x
+        resetGestureState()
+        downKey = key
+        if (key != null) {
+            gestureConfig = GestureConfig.load()
+            DevicesUtils.tryPlayKeyDown(key.code)
+            DevicesUtils.tryVibrate(this)
+            mHandler?.let { handler ->
+                if (key.repeatable()) {
+                    handler.sendMessageDelayed(handler.obtainMessage(MSG_REPEAT), REPEAT_START_DELAY)
+                }
+                handler.sendMessageDelayed(
+                    handler.obtainMessage(MSG_LONGPRESS),
+                    AppPrefs.getInstance().keyboardSetting.longPressTimeout.getValue().toLong()
+                )
+            }
+        }
+        showPreview(key)
+    }
+
+    protected open fun dispatchKeyResponse(softKey: SoftKey) {
+        mService?.responseKeyEvent(softKey)
+    }
+
+    protected open fun dispatchLongKeyResponse(result: Pair<PopupMenuMode, String>) {
+        mService?.responseLongKeyEvent(result)
+    }
+
+    private fun finishKeyPress(commitKey: Boolean, commitLongPress: Boolean) {
+        val targetKey = downKey ?: mCurrentKey
+        removeMessages()
+        if (commitKey && !mAbortKey && !mLongPressKey && gestureMode == GestureMode.None && targetKey != null) {
+            dispatchKeyResponse(targetKey)
+        }
+        dismissPreview(commit = commitLongPress)
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(me: MotionEvent): Boolean {
-        var result = false
-        when (val action = me.actionMasked) {
+        when (me.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val actionIndex = me.actionIndex
-                val x = me.getX(actionIndex)
-                val y = me.getY(actionIndex)
-                val now = me.eventTime
-                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, me.metaState)
-                motionEventQueue.offer(down)
-                result = onModifiedTouchEvent(me)
-                val keyIndex = getKeyIndices(x.toInt(), y.toInt())
-                if(keyIndex != null) {
-                    DevicesUtils.tryPlayKeyDown(keyIndex.code)
-                    DevicesUtils.tryVibrate(this)
+                if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                    finishKeyPress(commitKey = false, commitLongPress = false)
                 }
-                showPreview(keyIndex)
+                startKeyPress(me.getPointerId(0), me.getX(0), me.getY(0))
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                mAbortKey = true
-                removeMessages()
-                result = true
+                if (gestureMode != GestureMode.None || mLongPressKey) return true
+                finishKeyPress(commitKey = true, commitLongPress = false)
+                val idx = me.actionIndex
+                startKeyPress(me.getPointerId(idx), me.getX(idx), me.getY(idx))
             }
             MotionEvent.ACTION_MOVE -> {
-                handleMove(me)
-                result = true
+                val idx = me.findPointerIndex(activePointerId)
+                if (idx >= 0) handleMove(me.getX(idx), me.getY(idx))
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
-                val now = me.eventTime
-                val act = if(action == MotionEvent.ACTION_CANCEL)MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
-                while (!motionEventQueue.isEmpty()) {
-                    val first = motionEventQueue.poll()
-                    if(first!= null) {
-                        result = onModifiedTouchEvent(MotionEvent.obtain(now, now, act, first.x, first.y, me.metaState))
-                    }
-                }
-                dismissPreview(commit = action == MotionEvent.ACTION_UP)
-            }
-            else -> {
-                result = onModifiedTouchEvent(me)
-            }
-        }
-        return result
-    }
-
-    private fun onModifiedTouchEvent(me: MotionEvent): Boolean {
-        when (me.action) {
-            MotionEvent.ACTION_DOWN -> {
-                mCurrentKey = getKeyIndices(me.x.toInt(), me.y.toInt())
-                mAbortKey = false
-                mLongPressKey = false
-                downX = me.x
-                downY = me.y
-                lastStepX = me.x
-                resetGestureState()
-                downKey = mCurrentKey
-                if(mCurrentKey != null){
-                    gestureConfig = GestureConfig.load()
-                    if (mCurrentKey!!.repeatable()) {
-                        val msg = mHandler!!.obtainMessage(MSG_REPEAT)
-                        mHandler!!.sendMessageDelayed(msg, REPEAT_START_DELAY)
-                    }
-                    val msg = mHandler!!.obtainMessage(MSG_LONGPRESS)
-                    mHandler!!.sendMessageDelayed(msg, AppPrefs.getInstance().keyboardSetting.longPressTimeout.getValue().toLong())
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (me.getPointerId(me.actionIndex) == activePointerId) {
+                    finishKeyPress(commitKey = true, commitLongPress = true)
                 }
             }
             MotionEvent.ACTION_UP -> {
-                mCurrentKey?.onReleased()
-                mCurrentKey = getKeyIndices(me.x.toInt(), me.y.toInt())
-                removeMessages()
-                if (!mAbortKey && !mLongPressKey && gestureMode == GestureMode.None && mCurrentKey != null) {
-                    mService?.responseKeyEvent(mCurrentKey!!)
+                if (activePointerId != MotionEvent.INVALID_POINTER_ID && me.getPointerId(me.actionIndex) == activePointerId) {
+                    finishKeyPress(commitKey = true, commitLongPress = true)
+                } else {
+                    dismissPreview(commit = false)
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                 }
-                resetGestureState()
             }
             MotionEvent.ACTION_CANCEL -> {
-                removeMessages()
-                resetGestureState()
+                finishKeyPress(commitKey = false, commitLongPress = false)
             }
         }
         return true
@@ -262,26 +257,25 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
     /**
      * MOVE 唯一入口：先更新位移与重复方向，再按当前手势模式分发
      */
-    private fun handleMove(me: MotionEvent) {
-        if (me.pointerCount > 1) return // 多指时不做手势，避免第二根手指干扰
+    private fun handleMove(x: Float, y: Float) {
         if (downKey == null) return
-        totalDistanceX = downX - me.x
-        totalDistanceY = downY - me.y
+        totalDistanceX = downX - x
+        totalDistanceY = downY - y
         updateFastDeleteLatch()
         repeatDirection = calcRepeatDirection()
         when (gestureMode) {
-            GestureMode.SwipeCursor -> handleSpaceCursor(me.x)
-            GestureMode.PopupSymbol -> popupComponent.changeFocus(me.x - downX, me.y - downY)
+            GestureMode.SwipeCursor -> handleSpaceCursor(x)
+            GestureMode.PopupSymbol -> popupComponent.changeFocus(x - downX, y - downY)
             GestureMode.PopupMenu -> handleMenuGesture()
             GestureMode.SwipeSymbol, GestureMode.Aborted -> Unit // 已经处理过，等待抬手
-            GestureMode.None -> resolveGesture(me)
+            GestureMode.None -> resolveGesture(x)
         }
     }
 
     /**
      * 尚未形成手势时判定进入哪种模式
      */
-    private fun resolveGesture(me: MotionEvent) {
+    private fun resolveGesture(currentX: Float) {
         val key = downKey ?: return
         val config = gestureConfig ?: return
         val dx = totalDistanceX
@@ -296,7 +290,7 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
             if (config.spaceCursorEnabled && (key.code == KeyEvent.KEYCODE_SPACE || key.code == KeyEvent.KEYCODE_0)) {
                 gestureMode = GestureMode.SwipeCursor
                 mAbortKey = true
-                handleSpaceCursor(me.x)
+                handleSpaceCursor(currentX)
             }
             return
         }
@@ -309,7 +303,7 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
                 mLongPressKey = true
                 mAbortKey = true
                 removeMessages()
-                mService?.responseLongKeyEvent(Pair(PopupMenuMode.Text, smallLabel))
+                dispatchLongKeyResponse(Pair(PopupMenuMode.Text, smallLabel))
             }
             return
         }
@@ -340,7 +334,7 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
         lastStepX = currentX - stepSign * speed
         removeMessages()
         mAbortKey = true
-        mService?.responseKeyEvent(SoftKey(code = if (stepSign < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT))
+        dispatchKeyResponse(SoftKey(code = if (stepSign < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT))
     }
 
     /**
@@ -408,18 +402,17 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
      * 执行一次重复触发。
      */
     private fun repeatKey(): Boolean {
-        val service = mService ?: return false
         val softKey = downKey ?: return false
         if (!softKey.repeatable()) return false
         if (softKey.code == KeyEvent.KEYCODE_DEL && mLongPressKey) {
             if (popupComponent.isTriggerSelected()) return true
             if (repeatDirection == RepeatDirection.Revert) {
-                service.responseLongKeyEvent(Pair(PopupMenuMode.Revertl, ""))
+                dispatchLongKeyResponse(Pair(PopupMenuMode.Revertl, ""))
             } else {
-                service.responseKeyEvent(SoftKey(KeyEvent.KEYCODE_DEL))
+                dispatchKeyResponse(SoftKey(KeyEvent.KEYCODE_DEL))
             }
         } else if (softKey.code == InputModeSwitcher.USER_KEYCODE_CURSOR_DIRECTION) {
-            service.responseKeyEvent(
+            dispatchKeyResponse(
                 SoftKey(
                     when (repeatDirection) {
                         RepeatDirection.CursorLeft -> KeyEvent.KEYCODE_DPAD_LEFT
@@ -430,7 +423,7 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
                 )
             )
         } else {
-            service.responseKeyEvent(softKey)
+            dispatchKeyResponse(softKey)
         }
         return true
     }
@@ -468,12 +461,11 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
     private fun dismissPreview(commit: Boolean = true) {
         if (mLongPressKey) {
             // ACTION_CANCEL 时放弃当前选择，不上屏
-            if (commit) mService?.responseLongKeyEvent(popupComponent.triggerFocused())
+            if (commit) dispatchLongKeyResponse(popupComponent.triggerFocused())
             mLongPressKey = false
         }
         if (mCurrentKey != null) {
             mCurrentKey!!.onReleased()
-            if(mService == null) return
             invalidateKey()
         }
         popupComponent.dismissPopup()
@@ -482,6 +474,8 @@ open class BaseKeyboardView(mContext: Context?) : View(mContext) {
 
     open fun closing() {
         removeMessages()
+        dismissPreview(commit = false)
+        activePointerId = MotionEvent.INVALID_POINTER_ID
     }
 
     private fun showBalloonText(key: SoftKey) {

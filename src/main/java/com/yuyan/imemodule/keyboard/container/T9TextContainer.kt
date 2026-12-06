@@ -89,13 +89,18 @@ open class T9TextContainer(context: Context?, skbValue: Int = 0) : InputBaseCont
     private fun updateKeyboardView() {
         val softKeyboard = mMajorView!!.getSoftKeyboard()
         val softKeySymbolHolder = softKeyboard.getKeyByCode(InputModeSwitcher.USER_KEYCODE_LEFT_SYMBOL) ?: return
-        val prefixLayoutParams = LayoutParams(softKeySymbolHolder.width(), LayoutParams.MATCH_PARENT)
-        prefixLayoutParams.setMargins(
-            softKeyboard.keyXMargin,
-            softKeySymbolHolder.mTop + softKeyboard.keyYMargin,
-            softKeyboard.keyXMargin,
-            EnvironmentSingleton.instance.skbHeight - softKeySymbolHolder.mBottom + softKeyboard.keyYMargin
-        )
+        val holderInnerWidth = (softKeySymbolHolder.width() - softKeyboard.keyXMargin * 2).coerceAtLeast(1)
+        val holderInnerHeight = (softKeySymbolHolder.height() - softKeyboard.keyYMargin * 2).coerceAtLeast(1)
+        val prefixLayoutParams = LayoutParams(holderInnerWidth, holderInnerHeight).apply {
+            leftToLeft = LayoutParams.PARENT_ID
+            topToTop = LayoutParams.PARENT_ID
+            setMargins(
+                softKeySymbolHolder.mLeft + softKeyboard.keyXMargin,
+                softKeySymbolHolder.mTop + softKeyboard.keyYMargin,
+                softKeyboard.keyXMargin,
+                0
+            )
+        }
         val prefixLayoutManager = LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false)
         mRVLeftPrefix.setLayoutManager(prefixLayoutManager)
         if (mRVLeftPrefix.parent != null) {

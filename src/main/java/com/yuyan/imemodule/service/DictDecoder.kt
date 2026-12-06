@@ -71,7 +71,9 @@ object DictDecoder {
         get() = RimeEngine.showComposition
 
     val composingStrForCommit: String   // 获取输入的拼音字符串
-        get() = RimeEngine.showComposition.replace("'", "").ifEmpty { getCandidate(0)?.text?:""}
+        get() = RimeEngine.showComposition.replace("'", "")
+            .ifEmpty { RimeEngine.rawComposition.replace("'", "") }
+            .ifEmpty { getCandidate(0)?.text ?: "" }
 
     val nextPageCandidates: Int   // 获取下一页的候选词
         get() {

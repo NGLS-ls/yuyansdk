@@ -26,6 +26,8 @@ import kotlin.math.absoluteValue
 @SuppressLint("ViewConstructor")
 open class BaseContainer(@JvmField var mContext: Context) : ConstraintLayout(mContext) {
     protected lateinit var inputView: InputView
+    protected val isHostBound: Boolean
+        get() = ::inputView.isInitialized
     private lateinit var mRightPaddingKey: ManagedPreference.PInt
     private lateinit var mBottomPaddingKey: ManagedPreference.PInt
 

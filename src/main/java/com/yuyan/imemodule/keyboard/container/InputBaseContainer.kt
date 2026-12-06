@@ -17,7 +17,9 @@ open class InputBaseContainer(context: Context?) : BaseContainer(context!!) {
     protected var mMajorView: TextKeyboard? = null
 
     override fun onHostBound() {
-        mMajorView?.setResponseKeyEvent(inputView)
+        if (isHostBound) {
+            mMajorView?.setResponseKeyEvent(inputView)
+        }
     }
 
     /**
